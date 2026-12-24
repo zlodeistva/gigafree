@@ -56,28 +56,3 @@ Add this provider to your existing `~/.config/opencode/opencode.json` (or projec
 
 Set `GIGAFREE_API_KEY` in the OpenCode server's environment to the same value as in `.env`. GigaFree's `.env` does not automatically configure OpenCode's environment. Select a model using `/models`, or add `"model": "gigafree/gigachat-4"` at the top level of the OpenCode configuration to make it the default.
 
-### Start GigaFree with OpenCode
-
-After building GigaFree, save the following as `opencode-gigafree` somewhere in your `PATH`. Replace `/path/to/gigafree` with the absolute path to your GigaFree directory:
-
-```bash
-#!/usr/bin/env bash
-set -e
-
-GIGAFREE_DIR="/path/to/gigafree"
-set -a
-. "$GIGAFREE_DIR/.env"
-set +a
-
-GIGAFREE_ENV_FILE="$GIGAFREE_DIR/.env" "$GIGAFREE_DIR/bin/gigafree" &
-proxy_pid=$!
-trap 'kill "$proxy_pid" 2>/dev/null || true' EXIT
-
-opencode --standalone
-```
-
-Make the script executable with `chmod +x /path/to/opencode-gigafree`, then run `opencode-gigafree` from the directory of the project you want to open. It starts GigaFree, launches a standalone OpenCode server with the same key, and stops the proxy when OpenCode exits. Gateway registration may take a little time; check the proxy logs if it cannot start or the configured port is already in use.
-
-The `. "$GIGAFREE_DIR/.env"` command executes the file as a shell script. Only use it with a trusted file. This wrapper starts the proxy; OpenCode does not start it automatically when launched by other means.
-
-Do not expose the proxy to the public internet without additional protection: the example `.env` listens on all network interfaces.
