@@ -65,7 +65,7 @@ Then add this provider to your existing `~/.config/opencode/opencode.json` (or p
       "models": {
         "gigachat-4": {
           "name": "GigaChat 4",
-          "settings": { "reasoningEffort": "low" },
+          "settings": { "reasoningEffort": "high" },
           "limit": { "context": 311296, "output": 32000 }
         },
         "gigachat-3.5-ultra": {
