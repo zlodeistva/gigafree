@@ -57,6 +57,25 @@ func TestResponseFormatJSONSchemaIsInlined(t *testing.T) {
 	}
 }
 
+func TestResponseFormatJSONSchemaWrapperIsUnwrapped(t *testing.T) {
+	req := mustRequest(t, `{
+		"messages":[{"role":"user","content":"q"}],
+		"response_format":{"type":"json_schema","json_schema":{
+			"name":"answer","strict":true,
+			"schema":{"type":"object","properties":{"answer":{"type":"string"}}}
+		}}
+	}`)
+	out, err := Translate(req, Options{DefaultModel: "m", NativeTools: true})
+	if err != nil {
+		t.Fatalf("translate: %v", err)
+	}
+	msgs := out.Payload["messages"].([]map[string]interface{})
+	content := msgs[0]["content"].(string)
+	if !strings.Contains(content, `"properties"`) || strings.Contains(content, `"strict"`) {
+		t.Fatalf("wrapper must be unwrapped to the schema: %q", content)
+	}
+}
+
 func TestResponseFormatTextIsIgnored(t *testing.T) {
 	req := mustRequest(t, `{
 		"messages":[{"role":"user","content":"q"}],

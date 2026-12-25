@@ -44,6 +44,23 @@ func TestFakeMachineIDEnvOverride(t *testing.T) {
 	}
 }
 
+func TestFakeMachineIDEnvOverrideWinsOverPersistedState(t *testing.T) {
+	dir := t.TempDir()
+	c := New(Options{StateDir: dir})
+	if persisted := c.fakeMachineID(); persisted == "" {
+		t.Fatal("expected a persisted machine id")
+	}
+	const custom = "fedcba9876543210fedcba9876543210"
+	t.Setenv("GIGAFREE_MACHINE_ID", custom)
+	c2 := New(Options{StateDir: dir})
+	if id := c2.fakeMachineID(); id != custom {
+		t.Fatalf("expected env override %q, got %q", custom, id)
+	}
+	if got, want := c2.machineHash(), hashMachineID(custom); got != want {
+		t.Fatalf("machine hash must follow env override: got %q, want %q", got, want)
+	}
+}
+
 func TestGenerateNewFakeMachineIDRotates(t *testing.T) {
 	dir := t.TempDir()
 	c := New(Options{StateDir: dir})

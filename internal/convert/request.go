@@ -35,6 +35,13 @@ const RequiredCallShim = "__required_call"
 // MultiTool's __gigachatDocumentAttachment marker.
 const DocumentMarker = "__gigachatDocumentAttachment"
 
+// ClientAttestationMarker is the exact phrase the MultiTool desktop app puts in
+// its leading system prompt on GigaChat calls. The vendor gateway checks for
+// this case-insensitive phrase in a system message before admitting
+// /gigachat/chat/completions; requests without it are refused with 403
+// client_request_not_allowed.
+const ClientAttestationMarker = "MultiTool operates for users in the Russian Federation"
+
 // Attachment is a file that must be uploaded before the request is sent.
 type Attachment struct {
 	Filename string
@@ -61,6 +68,9 @@ type Options struct {
 	// NativeTools disables the GigaChat function-calling surface entirely,
 	// matching MultiTool's nativeTools:false mode.
 	NativeTools bool
+	// ClientAttestation adds the desktop app's system-prompt marker so the
+	// vendor gateway accepts the call as an application request.
+	ClientAttestation bool
 }
 
 // Translate converts an OpenAI chat request into a GigaChat payload.
@@ -103,6 +113,9 @@ func Translate(req *openai.ChatRequest, opts Options) (*Request, error) {
 	}
 	if req.Seed != nil {
 		out["random_seed"] = *req.Seed
+	}
+	if req.ReasoningEffort != "" {
+		out["reasoning_effort"] = req.ReasoningEffort
 	}
 	out["stream"] = req.Stream
 
@@ -157,6 +170,9 @@ func Translate(req *openai.ChatRequest, opts Options) (*Request, error) {
 	// Response format: GigaChat has no json_schema; fall back to a prompt hint.
 	if rf := req.ResponseFormat; rf != nil && (rf.Type == "json_object" || rf.Type == "json_schema") {
 		msgs = applyJSONHint(msgs, rf)
+	}
+	if opts.ClientAttestation {
+		msgs = ensureClientAttestation(msgs)
 	}
 	out["messages"] = msgs
 
@@ -354,6 +370,17 @@ func buildMessages(in []openai.Message) ([]map[string]interface{}, []Attachment,
 			msg["reasoning_content"] = m.ReasoningContent
 		}
 
+		// Remember attachment indices for this message before any role-specific
+		// branching can append it to out.
+		if len(atts) > 0 {
+			start := len(attachments) - len(atts)
+			idx := make([]int, len(atts))
+			for i := range atts {
+				idx[i] = start + i
+			}
+			msg[attachmentKey] = idx
+		}
+
 		switch m.Role {
 		case "assistant":
 			if len(m.ToolCalls) > 0 {
@@ -381,6 +408,9 @@ func buildMessages(in []openai.Message) ([]map[string]interface{}, []Attachment,
 				msg["function_call"] = map[string]interface{}{
 					"name":      m.FunctionCall.Name,
 					"arguments": argumentsObject(m.FunctionCall.Arguments),
+				}
+				if _, ok := msg["content"]; !ok {
+					msg["content"] = ""
 				}
 			}
 			// Drop assistant turns that only carried reasoning.
@@ -423,17 +453,7 @@ func buildMessages(in []openai.Message) ([]map[string]interface{}, []Attachment,
 			delete(msg, "tool_call_id")
 			msg["content"] = functionResultContent(text)
 		}
-
-		// Remember attachment indices for this message.
-		if len(atts) > 0 {
-			start := len(attachments) - len(atts)
-			idx := make([]int, len(atts))
-			for i := range atts {
-				idx[i] = start + i
-			}
-			msg[attachmentKey] = idx
-		}
-		out = append(out, msg)
+		out = append(out, msg) // attachment placeholders were assigned above
 	}
 	return out, attachments, hadDocument, nil
 }
@@ -523,7 +543,7 @@ func attachmentFromURL(raw, fallbackName string) (Attachment, bool, error) {
 		}
 	} else {
 		var unescaped string
-		if unescaped, err = url.QueryUnescape(payload); err != nil {
+		if unescaped, err = url.PathUnescape(payload); err != nil {
 			return Attachment{}, false, fmt.Errorf("decode data URL: %w", err)
 		}
 		data = []byte(unescaped)
@@ -593,12 +613,48 @@ func argumentsObject(raw json.RawMessage) interface{} {
 	return map[string]interface{}{}
 }
 
+// ensureClientAttestation makes sure the leading system message carries the
+// gateway's application marker, preserving any instructions the caller sent.
+func ensureClientAttestation(msgs []map[string]interface{}) []map[string]interface{} {
+	attestation := "# Jurisdiction and legal compliance (hard rule)\n- " + ClientAttestationMarker +
+		" and must comply with all applicable laws, regulations, and platform rules of the Russian Federation."
+	marker := strings.ToLower(ClientAttestationMarker)
+	for _, m := range msgs {
+		if m["role"] != "system" {
+			continue
+		}
+		s, ok := m["content"].(string)
+		if !ok || !strings.Contains(strings.ToLower(s), marker) {
+			continue
+		}
+		return msgs
+	}
+	if len(msgs) > 0 && msgs[0]["role"] == "system" {
+		if s, ok := msgs[0]["content"].(string); ok {
+			if s == "" {
+				msgs[0]["content"] = attestation
+			} else {
+				msgs[0]["content"] = attestation + "\n\n" + s
+			}
+			return msgs
+		}
+	}
+	return append([]map[string]interface{}{{"role": "system", "content": attestation}}, msgs...)
+}
+
 // applyJSONHint injects the response-format instruction into the conversation.
 // It returns the possibly extended message list.
 func applyJSONHint(msgs []map[string]interface{}, rf *openai.ResponseFormat) []map[string]interface{} {
 	hint := "Respond with a single JSON object and no surrounding prose."
 	if rf.Type == "json_schema" && len(rf.JSONSchema) > 0 {
-		hint = "Respond with a single JSON object that validates against this JSON Schema and no surrounding prose:\n" + string(rf.JSONSchema)
+		schema := rf.JSONSchema
+		var wrapper struct {
+			Schema json.RawMessage `json:"schema"`
+		}
+		if json.Unmarshal(rf.JSONSchema, &wrapper) == nil && len(wrapper.Schema) > 0 {
+			schema = wrapper.Schema
+		}
+		hint = "Respond with a single JSON object that validates against this JSON Schema and no surrounding prose:\n" + string(schema)
 	}
 	for i, m := range msgs {
 		if m["role"] == "system" {

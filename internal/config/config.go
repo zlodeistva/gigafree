@@ -183,7 +183,7 @@ func Load() (*Config, error) {
 		// The gateway admits only app-shaped requests; the app identifies
 		// itself with this User-Agent on GigaChat calls.
 		if cfg.UserAgent == "" {
-			cfg.UserAgent = "GigaChat-MultiTool"
+			cfg.UserAgent = gateway.ChatUserAgent
 		}
 		if !isSetDual("GIGAFREE_DEFAULT_MODEL", "GIGAPROXY_DEFAULT_MODEL") {
 			cfg.DefaultModel = DefaultGatewayModel

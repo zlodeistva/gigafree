@@ -33,8 +33,18 @@ func DefaultURL() string { return DefaultBases[0] }
 func DefaultPeers() string { return strings.Join(DefaultBases[1:], ",") }
 
 // DefaultVersion is the client version the app reports (SOURCE_VERSION in the
-// 2026-11-26 bundle). The gateway uses it for admission decisions.
-const DefaultVersion = "1.0.20261126"
+// 2026-12-22 bundle, also published as desktopProductionVersion by /health).
+// The gateway uses it for admission decisions; older versions are refused on
+// model endpoints.
+const DefaultVersion = "1.0.20261222"
+
+// ChatUserAgent is the User-Agent the desktop app uses for GigaChat model
+// requests. The gateway's model admission check requires this prefix on
+// /gigachat/chat/completions.
+const ChatUserAgent = "GigaChat-MultiTool"
+
+// Channel is the desktop release channel the app sends on every gateway call.
+const Channel = "prod"
 
 // Options configures a Client.
 type Options struct {
@@ -621,6 +631,7 @@ func (c *Client) hosts() []string {
 
 func (c *Client) setCommonHeaders(req *http.Request, auth bool) {
 	req.Header.Set("x-gigatool-version", c.version)
+	req.Header.Set("x-gigatool-channel", Channel)
 	req.Header.Set("x-multitool-referrals", "1")
 	req.Header.Set("x-multitool-gera-capability", "desktop-v1")
 	req.Header.Set("x-gigatool-caps", "directory")

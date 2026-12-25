@@ -21,11 +21,8 @@ func (c *Client) MachineID() string {
 // If an override is provided in GIGAFREE_MACHINE_ID or GIGAPROXY_MACHINE_ID, that is used.
 // Otherwise, a cryptographically random 32-hex ID is generated and saved to state.
 func (c *Client) fakeMachineID() string {
-	c.mu.Lock()
-	override := c.overrideMachineID
-	c.mu.Unlock()
-	if override != "" {
-		return override
+	if id := c.machineIDOverride(); id != "" {
+		return id
 	}
 	if id := c.readState("fake_machine_id"); id != "" {
 		return id
@@ -34,14 +31,23 @@ func (c *Client) fakeMachineID() string {
 	if id := c.readState("machine_id"); id != "" {
 		return id
 	}
-	if env := strings.TrimSpace(os.Getenv("GIGAFREE_MACHINE_ID")); env != "" {
-		return strings.ToLower(env)
-	}
-	if env := strings.TrimSpace(os.Getenv("GIGAPROXY_MACHINE_ID")); env != "" {
-		return strings.ToLower(env)
-	}
 
 	return c.generateNewFakeMachineID()
+}
+
+func (c *Client) machineIDOverride() string {
+	c.mu.Lock()
+	override := c.overrideMachineID
+	c.mu.Unlock()
+	if override != "" {
+		return override
+	}
+	for _, name := range []string{"GIGAFREE_MACHINE_ID", "GIGAPROXY_MACHINE_ID"} {
+		if env := strings.TrimSpace(os.Getenv(name)); env != "" {
+			return strings.ToLower(env)
+		}
+	}
+	return ""
 }
 
 // generateNewFakeMachineID creates a new random 32-hex machine id,
@@ -65,6 +71,13 @@ func (c *Client) generateNewFakeMachineID() string {
 // machineHash returns the stable registration machine hash:
 // sha256("gigatool-register-v2|" + fakeMachineID).
 func (c *Client) machineHash() string {
+	if id := c.machineIDOverride(); id != "" {
+		h := hashMachineID(id)
+		if h != "" {
+			c.writeState("machine_hash", h)
+		}
+		return h
+	}
 	if h := c.readState("machine_hash"); h != "" {
 		return h
 	}

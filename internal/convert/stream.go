@@ -116,6 +116,10 @@ func (s *StreamConverter) HandleEvent(payload []byte) ([]openai.Chunk, bool) {
 			}
 			d.ReasoningContent = ch.Message.ReasoningContent
 			d.FunctionCall = ch.Message.FunctionCall
+			for i, tc := range ch.Message.ToolCalls {
+				idx := i
+				d.ToolCalls = append(d.ToolCalls, LegacyToolRef{Index: &idx, Type: "function", Function: tc})
+			}
 		}
 
 		delta := openai.ChunkDelta{}
@@ -136,15 +140,15 @@ func (s *StreamConverter) HandleEvent(payload []byte) ([]openai.Chunk, bool) {
 		}
 
 		// Accumulate tool/function calls; emit them at finish.
-		if d.FunctionCall != nil && d.FunctionCall.Name != "" {
-			s.accumulate(0, "", d.FunctionCall.Name, string(d.FunctionCall.Arguments))
+		if d.FunctionCall != nil {
+			s.accumulate(0, "", d.FunctionCall.Name, argumentFragment(d.FunctionCall.Arguments))
 		}
 		for _, tc := range d.ToolCalls {
 			idx := 0
 			if tc.Index != nil {
 				idx = *tc.Index
 			}
-			s.accumulate(idx, tc.ID, tc.Function.Name, string(tc.Function.Arguments))
+			s.accumulate(idx, tc.ID, tc.Function.Name, argumentFragment(tc.Function.Arguments))
 		}
 
 		if ch.FinishReason != "" {
@@ -177,7 +181,7 @@ func (s *StreamConverter) accumulate(idx int, id, name, args string) {
 	if name != "" && acc.name == "" {
 		acc.name = name
 	}
-	if args != "" && args != "{}" {
+	if args != "" {
 		acc.args += args
 	}
 }
@@ -227,6 +231,19 @@ func (s *StreamConverter) takeCalls() []openai.ToolCall {
 	}
 	s.tools = map[int]*toolAcc{}
 	return out
+}
+
+// argumentFragment returns the decoded text of a streamed tool argument. The
+// upstream sends fragments as JSON strings, while full calls use an object.
+func argumentFragment(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err == nil {
+		return s
+	}
+	return string(raw)
 }
 
 func quoteString(s string) string {

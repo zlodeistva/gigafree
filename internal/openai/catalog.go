@@ -7,8 +7,14 @@ const (
 	ModelGigaChat35Ultra = "gigachat-3.5-ultra"
 	ModelGigaChat4       = "gigachat-4"
 
-	// WireGigaChatModel is the upstream GigaChat model serving reasoning turns.
-	WireGigaChatModel = "GigaChat-3.5-Ultra-Reasoning"
+	// WireGigaChat4Model is the upstream model the 2026-12-22 desktop app sends
+	// when the user selects "GigaChat 4" (displayed as "GigaChat 4" in its
+	// catalog, release_date 2026-11-26, efforts high/low).
+	WireGigaChat4Model = "GigaChat-4-Reasoning"
+	// WireGigaChat35UltraModel is the "GigaChat 3.5 Ultra" reasoning model.
+	WireGigaChat35UltraModel = "GigaChat-3.5-Ultra-Reasoning"
+	// WireGigaChatModel is kept for compatibility with older callers.
+	WireGigaChatModel = WireGigaChat35UltraModel
 )
 
 // SupportedModels returns the models exposed by GigaFree.
@@ -52,15 +58,15 @@ func CanonicalModel(name, defaultModel string) string {
 }
 
 // WireModel returns the upstream GigaChat model ID for the given canonical name.
-// Both models route to GigaChat-3.5-Ultra-Reasoning on the gateway.
+// gigachat-4 routes to GigaChat-4-Reasoning (the app's "GigaChat 4"), while
+// gigachat-3.5-ultra routes to GigaChat-3.5-Ultra-Reasoning (the app's
+// "GigaChat 3.5 Ultra"). Aliases inherit the model of their canonical name.
 func WireModel(canonical string) string {
-	clean := strings.ToLower(strings.TrimSpace(canonical))
-	switch clean {
-	case ModelGigaChat35Ultra, ModelGigaChat4:
-		return WireGigaChatModel
-	}
-	if _, ok := aliases[clean]; ok {
-		return WireGigaChatModel
+	switch CanonicalModel(canonical, "") {
+	case ModelGigaChat4:
+		return WireGigaChat4Model
+	case ModelGigaChat35Ultra:
+		return WireGigaChat35UltraModel
 	}
 	return ""
 }

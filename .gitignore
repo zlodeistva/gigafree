@@ -5,4 +5,4 @@
 /gigafree
 /gigaproxy
 *.test
-coverage.out
+*.AppImage

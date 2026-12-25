@@ -147,6 +147,66 @@ func TestChatRetriesOnceOn401(t *testing.T) {
 	}
 }
 
+func TestChatRetryFailureReturnsAPIError(t *testing.T) {
+	var calls int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/oauth":
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"access_token": "tok",
+				"expires_at":   time.Now().Add(time.Hour).UnixMilli(),
+			})
+		case "/chat/completions":
+			atomic.AddInt32(&calls, 1)
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":"still unauthorized"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	c, err := New(Options{BaseURL: srv.URL, OAuthURL: srv.URL + "/oauth", BasicAuth: "x", UserAgent: "t"})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	_, err = c.ChatCompletion(context.Background(), []byte(`{"messages":[]}`))
+	apiErr, ok := err.(*APIError)
+	if !ok {
+		t.Fatalf("error = %T (%v), want *APIError", err, err)
+	}
+	if apiErr.Status != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", apiErr.Status)
+	}
+	if got := atomic.LoadInt32(&calls); got != 2 {
+		t.Fatalf("upstream called %d times, want 2", got)
+	}
+}
+
+func TestNewAppliesRequestTimeout(t *testing.T) {
+	c, err := New(Options{
+		BaseURL:   "http://example.invalid",
+		OAuthURL:  "http://example.invalid/oauth",
+		BasicAuth: "x",
+		Timeout:   7 * time.Second,
+		UserAgent: "t",
+	})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	if c.http.Timeout != 7*time.Second {
+		t.Fatalf("http timeout = %s, want 7s", c.http.Timeout)
+	}
+	shared := &http.Client{}
+	c.SetGateway(shared, nil)
+	if c.http.Timeout != 7*time.Second {
+		t.Fatalf("gateway http timeout = %s, want 7s", c.http.Timeout)
+	}
+	if shared.Timeout != 0 {
+		t.Fatalf("shared client must not be mutated, timeout = %s", shared.Timeout)
+	}
+}
+
 func TestUploadFileReturnsID(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

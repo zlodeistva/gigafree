@@ -68,11 +68,11 @@ func main() {
 		Logger:        logger,
 		Debug:         cfg.Debug,
 	})
-	if gw != nil {
-		client.SetGateway(gw.HTTP(), gw.Token)
-	}
 	if err != nil {
 		logger.Fatalf("gigachat client: %v", err)
+	}
+	if gw != nil {
+		client.SetGateway(gw.HTTP(), gw.Token)
 	}
 
 	srv := api.New(cfg, client, logger)

@@ -125,6 +125,11 @@ func New(opts Options) (*Client, error) {
 	if httpClient == nil {
 		httpClient = &http.Client{Transport: transport}
 	}
+	if httpClient.Timeout <= 0 {
+		clone := *httpClient
+		clone.Timeout = opts.Timeout
+		httpClient = &clone
+	}
 	return &Client{
 		baseURL:     strings.TrimRight(opts.BaseURL, "/"),
 		oauthURL:    opts.OAuthURL,
@@ -142,12 +147,16 @@ func New(opts Options) (*Client, error) {
 
 // SetGateway switches the client onto a gateway transport and token source.
 func (c *Client) SetGateway(httpClient *http.Client, token func(context.Context, bool) (string, error)) {
-	c.http = httpClient
+	clone := *httpClient
+	if clone.Timeout <= 0 && c.http != nil {
+		clone.Timeout = c.http.Timeout
+	}
+	c.http = &clone
 	c.tokenFunc = token
 	// Uploads must use the same transport so they get the gateway headers and
 	// host failover; the timeout set at construction is kept.
 	if c.upload != nil {
-		c.upload.Transport = httpClient.Transport
+		c.upload.Transport = clone.Transport
 	}
 }
 
@@ -368,16 +377,19 @@ func (c *Client) do(ctx context.Context, method, path, contentType string, body 
 	if err != nil {
 		return nil, err
 	}
-	if resp.StatusCode != http.StatusUnauthorized {
-		if resp.StatusCode != http.StatusOK {
-			defer resp.Body.Close()
-			b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-			return nil, &APIError{Status: resp.StatusCode, Body: string(b), Stage: strings.TrimPrefix(path, "/")}
+	if resp.StatusCode == http.StatusUnauthorized {
+		resp.Body.Close()
+		resp, err = c.send(ctx, method, path, contentType, payload, extra, true)
+		if err != nil {
+			return nil, err
 		}
-		return resp, nil
 	}
-	resp.Body.Close()
-	return c.send(ctx, method, path, contentType, payload, extra, true)
+	if resp.StatusCode != http.StatusOK {
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		return nil, &APIError{Status: resp.StatusCode, Body: string(b), Stage: strings.TrimPrefix(path, "/")}
+	}
+	return resp, nil
 }
 
 func (c *Client) send(ctx context.Context, method, path, contentType string, payload []byte, extra map[string]string, refresh bool) (*http.Response, error) {

@@ -166,8 +166,8 @@ curl http://127.0.0.1:8080/v1/models/gigachat-4 \
 
 | Model | Accepted aliases | Gateway upstream | Description |
 | --- | --- | --- | --- |
-| **`gigachat-4`** *(default)* | `gigachat4`, `gigachat-4-moa`, `gigachat-moa`, `gigachat-4-reasoning` | `GigaChat-3.5-Ultra-Reasoning` | Reasoning model with extended context |
-| **`gigachat-3.5-ultra`** | `gigachat-ultra`, `gigachat3.5-ultra`, `gigachat-3.5-ultra-reasoning` | `GigaChat-3.5-Ultra-Reasoning` | Ultra reasoning model |
+| **`gigachat-4`** *(default)* | `gigachat4`, `gigachat-4-moa`, `gigachat-moa`, `gigachat-4-reasoning` | `GigaChat-4-Reasoning` | Reasoning model with extended context |
+| **`gigachat-3.5-ultra`** | `gigachat-ultra`, `gigachat3.5-ultra`, `gigachat-3.5-ultra-reasoning` | `GigaChat-3.5-Ultra-Reasoning` | Reasoning model (`GigaChat 3.5 Ultra`) |
 
 *Requests for other models (such as `gpt-4` or `deepseek`) return `404 model_not_found`.*
 

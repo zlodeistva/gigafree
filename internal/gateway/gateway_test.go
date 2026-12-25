@@ -85,7 +85,8 @@ func TestRegistrationV2SendsSignedProofAndPersists(t *testing.T) {
 			w.WriteHeader(404)
 			return
 		}
-		if r.Header.Get("x-gigatool-version") == "" || r.Header.Get("x-multitool-referrals") != "1" ||
+		if r.Header.Get("x-gigatool-version") == "" || r.Header.Get("x-gigatool-channel") != Channel ||
+			r.Header.Get("x-multitool-referrals") != "1" ||
 			r.Header.Get("x-multitool-gera-capability") != "desktop-v1" || r.Header.Get("x-gigatool-caps") != "directory" {
 			t.Errorf("gateway headers missing: %v", r.Header)
 		}

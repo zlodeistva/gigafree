@@ -187,8 +187,9 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	}
 
 	translated, err := convert.Translate(&req, convert.Options{
-		DefaultModel: openai.WireModel(canonical),
-		NativeTools:  true,
+		DefaultModel:      openai.WireModel(canonical),
+		NativeTools:       true,
+		ClientAttestation: s.gw != nil,
 	})
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request_error", err.Error(), "translation")

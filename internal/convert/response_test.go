@@ -3,6 +3,8 @@ package convert
 import (
 	"encoding/json"
 	"testing"
+
+	"gigafree/internal/openai"
 )
 
 func TestToOpenAIConvertsLegacyFunctionCall(t *testing.T) {
@@ -167,6 +169,64 @@ func TestStreamConverterBuffersToolCalls(t *testing.T) {
 	}
 }
 
+func TestStreamConverterAccumulatesChunkedArguments(t *testing.T) {
+	conv := NewStreamConverter("m", false)
+	events := []string{
+		`{"choices":[{"index":0,"delta":{"function_call":{"name":"shell","arguments":""}}}]}`,
+		`{"choices":[{"index":0,"delta":{"function_call":{"arguments":"{\"command\":"}}}]}`,
+		`{"choices":[{"index":0,"delta":{"function_call":{"arguments":"\"ls\"}"}}}]}`,
+		`{"choices":[{"index":0,"delta":{},"finish_reason":"function_call"}]}`,
+	}
+	var out []openai.Chunk
+	for _, ev := range events {
+		chunks, _ := conv.HandleEvent([]byte(ev))
+		out = append(out, chunks...)
+	}
+	if len(out) == 0 {
+		t.Fatal("expected finish chunk")
+	}
+	choice := out[len(out)-1].Choices[0]
+	if len(choice.Delta.ToolCalls) != 1 {
+		t.Fatalf("expected one tool call, got %d", len(choice.Delta.ToolCalls))
+	}
+	tc := choice.Delta.ToolCalls[0]
+	if tc.Function.Name != "shell" {
+		t.Fatalf("unexpected name %q", tc.Function.Name)
+	}
+	var args string
+	if err := json.Unmarshal(tc.Function.Arguments, &args); err != nil {
+		t.Fatalf("arguments must be a JSON string, got %s", tc.Function.Arguments)
+	}
+	if args != `{"command":"ls"}` {
+		t.Fatalf("unexpected arguments %q", args)
+	}
+}
+
+func TestStreamConverterKeepsEmptyObjectArgumentFragment(t *testing.T) {
+	conv := NewStreamConverter("m", false)
+	events := []string{
+		`{"choices":[{"index":0,"delta":{"function_call":{"name":"shell","arguments":"{\"a\":"}}}]}`,
+		`{"choices":[{"index":0,"delta":{"function_call":{"arguments":"{}"}}}]}`,
+		`{"choices":[{"index":0,"delta":{"function_call":{"arguments":"}"}}}]}`,
+		`{"choices":[{"index":0,"delta":{},"finish_reason":"function_call"}]}`,
+	}
+	var out []openai.Chunk
+	for _, ev := range events {
+		chunks, _ := conv.HandleEvent([]byte(ev))
+		out = append(out, chunks...)
+	}
+	if len(out) == 0 {
+		t.Fatal("expected finish chunk")
+	}
+	var args string
+	if err := json.Unmarshal(out[len(out)-1].Choices[0].Delta.ToolCalls[0].Function.Arguments, &args); err != nil {
+		t.Fatal(err)
+	}
+	if args != `{"a":{}}` {
+		t.Fatalf("unexpected arguments %q", args)
+	}
+}
+
 func TestStreamConverterFinalizeUsage(t *testing.T) {
 	conv := NewStreamConverter("m", true)
 	conv.HandleEvent([]byte(`{"choices":[{"index":0,"delta":{"content":"x"}}],"usage":{"prompt_tokens":3,"completion_tokens":2}}`))
@@ -192,5 +252,21 @@ func TestStreamConverterHandlesNonStreamedMessage(t *testing.T) {
 	d := out[0].Choices[0].Delta
 	if d.Content == nil || *d.Content != "whole answer" {
 		t.Fatalf("message must be normalised into a delta: %#v", d)
+	}
+}
+
+func TestStreamConverterHandlesNonStreamedMessageToolCalls(t *testing.T) {
+	conv := NewStreamConverter("m", false)
+	out, _ := conv.HandleEvent([]byte(`{"choices":[{"index":0,"message":{"role":"assistant","content":"","tool_calls":[{"name":"shell","arguments":{"command":"ls"}}]},"finish_reason":"tool_calls"}]}`))
+	if len(out) != 1 {
+		t.Fatalf("expected one chunk, got %d", len(out))
+	}
+	calls := out[0].Choices[0].Delta.ToolCalls
+	if len(calls) != 1 || calls[0].Function.Name != "shell" {
+		t.Fatalf("tool call must be preserved: %#v", calls)
+	}
+	var args string
+	if err := json.Unmarshal(calls[0].Function.Arguments, &args); err != nil || args != `{"command":"ls"}` {
+		t.Fatalf("unexpected arguments %s (err %v)", calls[0].Function.Arguments, err)
 	}
 }

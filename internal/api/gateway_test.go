@@ -160,8 +160,8 @@ func TestChatAliasGigaChat4IsTranslated(t *testing.T) {
 	if len(*seen) != 1 || !strings.HasPrefix((*seen)[0], "gigachat:") {
 		t.Fatalf("upstream calls = %#v", *seen)
 	}
-	if !strings.Contains((*seen)[0], `"model":"GigaChat-3.5-Ultra-Reasoning"`) {
-		t.Fatalf("upstream wire model must be GigaChat-3.5-Ultra-Reasoning, got: %s", (*seen)[0])
+	if !strings.Contains((*seen)[0], `"model":"GigaChat-4-Reasoning"`) {
+		t.Fatalf("upstream wire model must be GigaChat-4-Reasoning, got: %s", (*seen)[0])
 	}
 }
 

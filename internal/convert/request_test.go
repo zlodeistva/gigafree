@@ -210,6 +210,53 @@ func TestTranslatePDFSetsDocumentMarker(t *testing.T) {
 	}
 }
 
+func TestTranslateParallelToolCallsKeepAssistantAttachments(t *testing.T) {
+	req := mustRequest(t, `{
+		"messages":[
+			{"role":"user","content":"hi"},
+			{"role":"assistant","content":[
+				{"type":"text","text":"looking"},
+				{"type":"image_url","image_url":{"url":"data:image/png;base64,iVBORw0KGgo="}}
+			],"tool_calls":[
+				{"id":"c1","type":"function","function":{"name":"a","arguments":"{}"}},
+				{"id":"c2","type":"function","function":{"name":"b","arguments":"{}"}}
+			]},
+			{"role":"tool","tool_call_id":"c1","content":"one"},
+			{"role":"tool","tool_call_id":"c2","content":"two"}
+		]
+	}`)
+	out, err := Translate(req, Options{DefaultModel: "m", NativeTools: true})
+	if err != nil {
+		t.Fatalf("translate: %v", err)
+	}
+	if len(out.Attachments) != 1 {
+		t.Fatalf("expected one attachment, got %d", len(out.Attachments))
+	}
+	msgs := out.Payload["messages"].([]map[string]interface{})
+	assistant := msgs[1]
+	idx, ok := assistant[attachmentKey].([]int)
+	if !ok || len(idx) != 1 || idx[0] != 0 {
+		t.Fatalf("assistant attachment placeholder missing: %#v", assistant)
+	}
+	if err := Resolve(out, fakeUploader{}); err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	ids, ok := assistant["attachments"].([]string)
+	if !ok || len(ids) != 1 || ids[0] != "file-1" {
+		t.Fatalf("assistant attachment ids missing: %#v", assistant["attachments"])
+	}
+}
+
+func TestAttachmentFromURLPreservesPlusInPlainDataURL(t *testing.T) {
+	a, ok, err := attachmentFromURL("data:text/plain,hello+world", "note.txt")
+	if err != nil || !ok {
+		t.Fatalf("attachment = %#v ok=%v err=%v", a, ok, err)
+	}
+	if string(a.Data) != "hello+world" {
+		t.Fatalf("plus must stay literal, got %q", string(a.Data))
+	}
+}
+
 func TestTranslateDropsToolSurfaceWithoutTools(t *testing.T) {
 	req := mustRequest(t, `{
 		"messages":[{"role":"user","content":"hi"}],
