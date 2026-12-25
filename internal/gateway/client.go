@@ -719,6 +719,10 @@ func (t *transport) attempt(req *http.Request, base string) (*http.Response, err
 	}
 	r.Header.Set("Authorization", "Bearer "+tok)
 	t.c.setCommonHeaders(r, true)
+	if strings.HasPrefix(r.URL.Path, "/deepseek/") {
+		r.Header.Set("User-Agent", "opencode/local ai-sdk/provider-utils/4.0.23 runtime/node.js/24")
+		r.Header.Set("x-multitool-drain-v1", strings.ReplaceAll(newUUID(), "-", ""))
+	}
 	if t.c.logger != nil {
 		t.c.logger.Printf("gateway: %s %s", r.Method, r.URL.Path)
 	}

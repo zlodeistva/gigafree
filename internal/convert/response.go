@@ -41,8 +41,10 @@ type ResponseMessage struct {
 // LegacyCall is GigaChat's function_call shape: arguments is an object, not a
 // JSON-encoded string.
 type LegacyCall struct {
+	ID        string          `json:"id,omitempty"`
 	Name      string          `json:"name"`
 	Arguments json.RawMessage `json:"arguments"`
+	Function  *LegacyCall     `json:"function,omitempty"`
 }
 
 // ToOpenAI converts a GigaChat completion into an OpenAI completion.
@@ -88,14 +90,30 @@ func ToOpenAI(body []byte, model string) (*openai.ChatResponse, error) {
 		}
 		for _, c := range calls {
 			name := c.Name
-			args := quoteArguments(c.Arguments)
+			rawArgs := c.Arguments
+			if c.Function != nil {
+				if name == "" {
+					name = c.Function.Name
+				}
+				if len(rawArgs) == 0 {
+					rawArgs = c.Function.Arguments
+				}
+			}
+			if name == "" {
+				continue
+			}
+			args := quoteArguments(rawArgs)
 			if name == RequiredCallShim {
 				if realName, realArgs, ok := UnwrapRequiredCall(args); ok {
 					name, args = realName, realArgs
 				}
 			}
+			id := c.ID
+			if id == "" {
+				id = "call_" + randomID()
+			}
 			msg.ToolCalls = append(msg.ToolCalls, openai.ToolCall{
-				ID:   "call_" + randomID(),
+				ID:   id,
 				Type: "function",
 				Function: openai.FunctionCall{
 					Name:      name,

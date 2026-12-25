@@ -50,6 +50,34 @@ func fakeGateway(t *testing.T, seen *[]string, mu *sync.Mutex) *httptest.Server 
 					"finish_reason": "stop",
 				}},
 			})
+		case "/deepseek/chat/completions":
+			body, _ := io.ReadAll(r.Body)
+			mu.Lock()
+			*seen = append(*seen, "deepseek:"+string(body))
+			mu.Unlock()
+			if strings.Contains(string(body), `"stream":true`) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte("data: {\"id\":\"ds-1\",\"model\":\"deepseek-v4.1-flash\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"reasoning_content\":\"thinking stream\"},\"finish_reason\":null}]}\n\n"))
+				_, _ = w.Write([]byte("data: {\"id\":\"ds-1\",\"model\":\"deepseek-v4.1-flash\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"from deepseek stream\"},\"finish_reason\":null}]}\n\n"))
+				_, _ = w.Write([]byte("data: {\"id\":\"ds-1\",\"model\":\"deepseek-v4.1-flash\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"get_time\",\"arguments\":\"{\\\"tz\\\":\\\"UTC\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n"))
+				_, _ = w.Write([]byte("data: [DONE]\n\n"))
+				return
+			}
+			writeTestJSON(w, map[string]interface{}{
+				"id": "ds-1", "object": "chat.completion", "model": "deepseek-v4.1-flash",
+				"choices": []interface{}{map[string]interface{}{
+					"index": 0, "message": map[string]interface{}{
+						"role": "assistant", "content": "from deepseek", "reasoning_content": "thinking",
+						"tool_calls": []interface{}{map[string]interface{}{
+							"id": "call_1", "type": "function",
+							"function": map[string]string{"name": "get_time", "arguments": "{\"tz\":\"UTC\"}"},
+						}},
+					},
+					"finish_reason": "tool_calls",
+				}},
+				"usage": map[string]interface{}{"prompt_tokens": 3, "completion_tokens": 4, "total_tokens": 7},
+			})
 		default:
 			w.WriteHeader(404)
 		}
@@ -98,15 +126,15 @@ func TestGatewayModelsListOnlyIncludesGigaFreeSupportedModels(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatal(err)
 	}
-	if len(out.Data) != 2 {
-		t.Fatalf("expected 2 models, got %d: %#v", len(out.Data), out.Data)
+	if len(out.Data) != 3 {
+		t.Fatalf("expected 3 models, got %d: %#v", len(out.Data), out.Data)
 	}
 	ids := map[string]bool{}
 	for _, m := range out.Data {
 		ids[m.ID] = true
 	}
-	if !ids["gigachat-3.5-ultra"] || !ids["gigachat-4"] {
-		t.Fatalf("expected only gigachat-3.5-ultra and gigachat-4, got: %v", ids)
+	if !ids["gigachat-3.5-ultra"] || !ids["gigachat-4"] || !ids["deepseek-v4.1-flash"] {
+		t.Fatalf("expected gigachat-3.5-ultra, gigachat-4 and deepseek-v4.1-flash, got: %v", ids)
 	}
 }
 
@@ -116,7 +144,7 @@ func TestChatRejectsUnsupportedModels(t *testing.T) {
 	defer gwSrv.Close()
 	s := gatewayServer(t, gwSrv.URL, seen, mu)
 
-	for _, invalidModel := range []string{"deepseek", "gpt-4", "deepseek-v4.1-flash", "unknown"} {
+	for _, invalidModel := range []string{"deepseek", "gpt-4", "unknown"} {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions",
 			strings.NewReader(`{"model":"`+invalidModel+`","messages":[{"role":"user","content":"hi"}]}`))
@@ -128,6 +156,78 @@ func TestChatRejectsUnsupportedModels(t *testing.T) {
 		if !strings.Contains(rec.Body.String(), "model_not_found") {
 			t.Fatalf("expected model_not_found code, got: %s", rec.Body.String())
 		}
+	}
+}
+
+func TestChatDeepSeekV41FlashRoute(t *testing.T) {
+	seen, mu := newSeen()
+	gwSrv := fakeGateway(t, seen, mu)
+	defer gwSrv.Close()
+	s := gatewayServer(t, gwSrv.URL, seen, mu)
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions",
+		strings.NewReader(`{"model":"deepseek-v4.1-flash","messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"get_time","parameters":{"type":"object","properties":{"tz":{"type":"string"}}}}}]}`))
+	req.Header.Set("Authorization", "Bearer secret")
+	s.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Model   string `json:"model"`
+		Choices []struct {
+			Message struct {
+				Content          string `json:"content"`
+				ReasoningContent string `json:"reasoning_content"`
+				ToolCalls        []struct {
+					ID       string `json:"id"`
+					Function struct {
+						Name      string `json:"name"`
+						Arguments string `json:"arguments"`
+					} `json:"function"`
+				} `json:"tool_calls"`
+			} `json:"message"`
+			FinishReason *string `json:"finish_reason"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Model != "deepseek-v4.1-flash" || len(resp.Choices) != 1 {
+		t.Fatalf("unexpected response: %s", rec.Body.String())
+	}
+	msg := resp.Choices[0].Message
+	if msg.Content != "from deepseek" || msg.ReasoningContent != "thinking" {
+		t.Fatalf("unexpected message: %+v", msg)
+	}
+	if len(msg.ToolCalls) != 1 || msg.ToolCalls[0].ID != "call_1" || msg.ToolCalls[0].Function.Name != "get_time" || msg.ToolCalls[0].Function.Arguments != `{"tz":"UTC"}` {
+		t.Fatalf("unexpected tool calls: %+v", msg.ToolCalls)
+	}
+
+	mu.Lock()
+	body := ""
+	if len(*seen) > 0 {
+		body = (*seen)[0]
+	}
+	mu.Unlock()
+	if !strings.HasPrefix(body, "deepseek:") || !strings.Contains(body, `"model":"deepseek-v4.1-flash"`) || !strings.Contains(body, `"tools":`) || !strings.Contains(body, `"max_tokens":32000`) {
+		t.Fatalf("unexpected upstream body: %s", body)
+	}
+	if strings.Contains(body, `"functions":`) || !strings.Contains(body, "MultiTool operates") {
+		t.Fatalf("deepseek payload must stay standard OpenAI with attestation: %s", body)
+	}
+
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/v1/chat/completions",
+		strings.NewReader(`{"model":"deepseek-v4.1-flash","stream":true,"messages":[{"role":"user","content":"hi"}]}`))
+	req.Header.Set("Authorization", "Bearer secret")
+	s.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("stream status = %d: %s", rec.Code, rec.Body.String())
+	}
+	out := rec.Body.String()
+	if !strings.Contains(out, "from deepseek stream") || !strings.Contains(out, "thinking stream") || !strings.Contains(out, "get_time") || !strings.Contains(out, "chat.completion.chunk") || !strings.Contains(out, "[DONE]") {
+		t.Fatalf("unexpected stream: %s", out)
 	}
 }
 

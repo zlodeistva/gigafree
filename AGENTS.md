@@ -4,9 +4,10 @@ An OpenAI-compatible HTTP API proxy for **GigaChat**, written in Go, with suppor
 
 GigaFree follows the MultiTool application flow: it automatically registers an installation with the vendor gateway using DPoP ES256, without requiring a Sber client ID or secret.
 
-The proxy supports **only**:
+The proxy supports:
 - `gigachat-3.5-ultra`
 - `gigachat-4`
+- `deepseek-v4.1-flash` *(limited)*
 
 Requests for other models receive an OpenAI-style `404 model_not_found` error.
 
@@ -40,9 +41,8 @@ OpenAI client ────────► GigaFree ────────► h
    - No Sber API credentials are required in gateway mode.
    - The client generates an ECDSA P-256 key pair, signs a DPoP proof, and obtains an install token from the vendor gateway.
 
-4. **No DeepSeek integration:**
-   - DeepSeek code and routes have been removed.
-   - The proxy serves only the supported GigaChat models.
+4. **DeepSeek V4.1 Flash (limited):**
+   - `deepseek-v4.1-flash` is supported alongside the GigaChat models.
 
 ---
 
@@ -168,8 +168,9 @@ curl http://127.0.0.1:8080/v1/models/gigachat-4 \
 | --- | --- | --- | --- |
 | **`gigachat-4`** *(default)* | `gigachat4`, `gigachat-4-moa`, `gigachat-moa`, `gigachat-4-reasoning` | `GigaChat-4-Reasoning` | Reasoning model with extended context |
 | **`gigachat-3.5-ultra`** | `gigachat-ultra`, `gigachat3.5-ultra`, `gigachat-3.5-ultra-reasoning` | `GigaChat-3.5-Ultra-Reasoning` | Reasoning model (`GigaChat 3.5 Ultra`) |
+| **`deepseek-v4.1-flash`** *(limited)* | `deepseek/deepseek-v4.1-flash` | `deepseek-v4.1-flash` | Limited support |
 
-*Requests for other models (such as `gpt-4` or `deepseek`) return `404 model_not_found`.*
+*Requests for other models (such as `gpt-4` or `deepseek-v4-pro`) return `404 model_not_found`.*
 
 ---
 

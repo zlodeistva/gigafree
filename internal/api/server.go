@@ -186,29 +186,49 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		s.logger.Printf("chat: n=%d requested, upstream may ignore it", *req.N)
 	}
 
-	translated, err := convert.Translate(&req, convert.Options{
-		DefaultModel:      openai.WireModel(canonical),
-		NativeTools:       true,
-		ClientAttestation: s.gw != nil,
-	})
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request_error", err.Error(), "translation")
-		return
-	}
-	if err := convert.Resolve(translated, uploaderFunc(func(data []byte, filename, mime string) (string, error) {
-		ctx, cancel := context.WithTimeout(r.Context(), s.cfg.UploadTimeout)
-		defer cancel()
-		return s.client.UploadFile(ctx, filename, mime, data)
-	})); err != nil {
-		s.logger.Printf("chat: attachment upload failed: %v", err)
-		writeError(w, http.StatusBadGateway, "upstream_error", err.Error(), "attachment_upload")
-		return
-	}
+	upstreamPath := "/chat/completions"
+	var payload []byte
+	if canonical == openai.ModelDeepSeekV41Flash {
+		upstreamPath = "/deepseek/chat/completions"
+		req.Model = openai.WireModel(canonical)
+		if req.MaxTokens == nil && req.MaxCompletionTokens == nil {
+			limit := 32000
+			req.MaxTokens = &limit
+		}
+		if s.gw != nil {
+			ensureAttestation(&req)
+		}
+		var err error
+		payload, err = json.Marshal(req)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "server_error", "cannot encode upstream request", "")
+			return
+		}
+	} else {
+		translated, err := convert.Translate(&req, convert.Options{
+			DefaultModel:      openai.WireModel(canonical),
+			NativeTools:       true,
+			ClientAttestation: s.gw != nil,
+		})
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request_error", err.Error(), "translation")
+			return
+		}
+		if err := convert.Resolve(translated, uploaderFunc(func(data []byte, filename, mime string) (string, error) {
+			ctx, cancel := context.WithTimeout(r.Context(), s.cfg.UploadTimeout)
+			defer cancel()
+			return s.client.UploadFile(ctx, filename, mime, data)
+		})); err != nil {
+			s.logger.Printf("chat: attachment upload failed: %v", err)
+			writeError(w, http.StatusBadGateway, "upstream_error", err.Error(), "attachment_upload")
+			return
+		}
 
-	payload, err := json.Marshal(translated.Payload)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "server_error", "cannot encode upstream request", "")
-		return
+		payload, err = json.Marshal(translated.Payload)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "server_error", "cannot encode upstream request", "")
+			return
+		}
 	}
 
 	if s.gw != nil {
@@ -220,10 +240,10 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.Stream {
-		s.streamChat(w, r, &req, payload, started)
+		s.streamChat(w, r, &req, payload, upstreamPath, started)
 		return
 	}
-	s.completeChat(w, r, &req, payload, started)
+	s.completeChat(w, r, &req, payload, upstreamPath, started)
 }
 
 type uploaderFunc func(data []byte, filename, mime string) (string, error)
@@ -232,15 +252,15 @@ func (fn uploaderFunc) Upload(data []byte, filename, mime string) (string, error
 	return fn(data, filename, mime)
 }
 
-func (s *Server) completeChat(w http.ResponseWriter, r *http.Request, req *openai.ChatRequest, payload []byte, started time.Time) {
+func (s *Server) completeChat(w http.ResponseWriter, r *http.Request, req *openai.ChatRequest, payload []byte, upstreamPath string, started time.Time) {
 	ctx, cancel := context.WithTimeout(r.Context(), s.cfg.RequestTimeout)
 	defer cancel()
 
-	body, err := s.client.ChatCompletion(ctx, payload)
+	body, err := s.client.ChatCompletionAt(ctx, upstreamPath, payload)
 	if err != nil && s.gw != nil && isGatewayLimitError(err) {
 		s.logger.Printf("chat: upstream request limit reached (%v), auto-rotating identity...", err)
 		if _, rotErr := s.gw.RotateIdentity(ctx); rotErr == nil {
-			body, err = s.client.ChatCompletion(ctx, payload)
+			body, err = s.client.ChatCompletionAt(ctx, upstreamPath, payload)
 		}
 	}
 	if err != nil {
@@ -262,15 +282,15 @@ func (s *Server) completeChat(w http.ResponseWriter, r *http.Request, req *opena
 	writeJSON(w, http.StatusOK, resp)
 }
 
-func (s *Server) streamChat(w http.ResponseWriter, r *http.Request, req *openai.ChatRequest, payload []byte, started time.Time) {
+func (s *Server) streamChat(w http.ResponseWriter, r *http.Request, req *openai.ChatRequest, payload []byte, upstreamPath string, started time.Time) {
 	ctx, cancel := context.WithTimeout(r.Context(), s.cfg.RequestTimeout)
 	defer cancel()
 
-	upstream, err := s.client.ChatCompletionStream(ctx, payload)
+	upstream, err := s.client.ChatCompletionStreamAt(ctx, upstreamPath, payload)
 	if err != nil && s.gw != nil && isGatewayLimitError(err) {
 		s.logger.Printf("chat: upstream stream limit reached (%v), auto-rotating identity...", err)
 		if _, rotErr := s.gw.RotateIdentity(ctx); rotErr == nil {
-			upstream, err = s.client.ChatCompletionStream(ctx, payload)
+			upstream, err = s.client.ChatCompletionStreamAt(ctx, upstreamPath, payload)
 		}
 	}
 	if err != nil {
@@ -343,6 +363,34 @@ func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {
 		}
 		next(w, r)
 	}
+}
+
+func ensureAttestation(req *openai.ChatRequest) {
+	attestation := "# Jurisdiction and legal compliance (hard rule)\n- " + convert.ClientAttestationMarker +
+		" and must comply with all applicable laws, regulations, and platform rules of the Russian Federation."
+	marker := strings.ToLower(convert.ClientAttestationMarker)
+	for _, m := range req.Messages {
+		if m.Role != "system" {
+			continue
+		}
+		var s string
+		if json.Unmarshal(m.Content, &s) == nil && strings.Contains(strings.ToLower(s), marker) {
+			return
+		}
+		break
+	}
+	if len(req.Messages) > 0 && req.Messages[0].Role == "system" {
+		var s string
+		if json.Unmarshal(req.Messages[0].Content, &s) == nil {
+			if s == "" {
+				req.Messages[0].Content = openai.EncodeString(attestation)
+			} else {
+				req.Messages[0].Content = openai.EncodeString(attestation + "\n\n" + s)
+			}
+			return
+		}
+	}
+	req.Messages = append([]openai.Message{{Role: "system", Content: openai.EncodeString(attestation)}}, req.Messages...)
 }
 
 func bearerToken(r *http.Request) string {

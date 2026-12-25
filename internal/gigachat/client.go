@@ -230,9 +230,20 @@ func (c *Client) mint(ctx context.Context) (string, time.Time, error) {
 	return out.AccessToken, expiry, nil
 }
 
+func (c *Client) endpoint(path string) string {
+	if strings.HasPrefix(path, "/deepseek/") {
+		return strings.TrimSuffix(c.baseURL, "/gigachat") + path
+	}
+	return c.baseURL + path
+}
+
 // ChatCompletion performs a non-streaming chat completion.
 func (c *Client) ChatCompletion(ctx context.Context, body []byte) ([]byte, error) {
-	resp, err := c.do(ctx, http.MethodPost, "/chat/completions", "application/json", bytes.NewReader(body), nil)
+	return c.ChatCompletionAt(ctx, "/chat/completions", body)
+}
+
+func (c *Client) ChatCompletionAt(ctx context.Context, path string, body []byte) ([]byte, error) {
+	resp, err := c.do(ctx, http.MethodPost, path, "application/json", bytes.NewReader(body), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -243,7 +254,12 @@ func (c *Client) ChatCompletion(ctx context.Context, body []byte) ([]byte, error
 // ChatCompletionStream performs a streaming chat completion and returns the
 // raw response for the caller to relay.
 func (c *Client) ChatCompletionStream(ctx context.Context, body []byte) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/chat/completions", bytes.NewReader(body))
+	return c.ChatCompletionStreamAt(ctx, "/chat/completions", body)
+}
+
+func (c *Client) ChatCompletionStreamAt(ctx context.Context, path string, body []byte) (*http.Response, error) {
+	url := c.endpoint(path)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
@@ -265,7 +281,7 @@ func (c *Client) ChatCompletionStream(ctx context.Context, body []byte) (*http.R
 		if token, err = c.Token(ctx, true); err != nil {
 			return nil, err
 		}
-		req2, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/chat/completions", bytes.NewReader(body))
+		req2, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 		if err != nil {
 			return nil, err
 		}
@@ -397,7 +413,7 @@ func (c *Client) send(ctx context.Context, method, path, contentType string, pay
 	if payload != nil {
 		rd = bytes.NewReader(payload)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, rd)
+	req, err := http.NewRequestWithContext(ctx, method, c.endpoint(path), rd)
 	if err != nil {
 		return nil, err
 	}

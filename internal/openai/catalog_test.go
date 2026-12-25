@@ -18,6 +18,9 @@ func TestCatalogModels(t *testing.T) {
 		{"gigachat-4-moa", "", ModelGigaChat4, WireGigaChat4Model},
 		{"", "gigachat-4", ModelGigaChat4, WireGigaChat4Model},
 		{"", "gigachat-3.5-ultra", ModelGigaChat35Ultra, WireGigaChat35UltraModel},
+		{"deepseek-v4.1-flash", "", ModelDeepSeekV41Flash, WireDeepSeekV41FlashModel},
+		{"DeepSeek-V4.1-Flash", "", ModelDeepSeekV41Flash, WireDeepSeekV41FlashModel},
+		{"deepseek/deepseek-v4.1-flash", "", ModelDeepSeekV41Flash, WireDeepSeekV41FlashModel},
 		{"deepseek", "", "", ""},
 		{"gpt-4", "", "", ""},
 		{"gigachat-3.5", "", "", ""},
@@ -40,10 +43,10 @@ func TestCatalogModels(t *testing.T) {
 
 func TestSupportedModelsList(t *testing.T) {
 	models := SupportedModels(1234567890)
-	if len(models) != 2 {
-		t.Fatalf("expected 2 models, got %d", len(models))
+	if len(models) != 3 {
+		t.Fatalf("expected 3 models, got %d", len(models))
 	}
-	if models[0].ID != ModelGigaChat35Ultra || models[1].ID != ModelGigaChat4 {
+	if models[0].ID != ModelGigaChat35Ultra || models[1].ID != ModelGigaChat4 || models[2].ID != ModelDeepSeekV41Flash {
 		t.Fatalf("unexpected models: %#v", models)
 	}
 }
