@@ -71,6 +71,10 @@ Then add this provider to your existing `~/.config/opencode/opencode.json` (or p
         "gigachat-3.5-ultra": {
           "name": "GigaChat 3.5 Ultra",
           "limit": { "context": 261120, "output": 32000 }
+        },
+        "deepseek-v4.1-flash": {
+          "name": "DeepSeek V4.1 Flash (limited)",
+          "limit": { "context": 632000, "output": 32000 }
         }
       }
     }
